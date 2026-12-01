@@ -86,12 +86,15 @@ later; before it, Google held back the subject and text of those emails.
 
 ## Claude Code chats
 
-Claude Code chats in Marv OS see the same apps, and Marv hands Claude Code the client secret. Claude Code keeps its own
-login, though, so sign in once there too: in a Claude Code chat, type `/mcp`, pick **gmail**, then **Authenticate**,
-and approve in the browser.
+Claude Code chats in Marv OS see the same apps. Once Marv is signed in to Gmail, Calendar or Drive, Marv serves them to
+Claude Code itself, through its own login: there's nothing to sign in to in Claude Code. When Google asks first, the
+question shows in Claude Code's terminal ("MCP server "gmail" requests your input"), with Google's own choices; pick
+**Allow once** (or **Always allow this tool**) and **Accept**. **Don't allow** is chosen to start with, and Esc counts
+as no. This needs a Marv OS release with this fix; before it, Google's question was cancelled without being shown and
+the agent said the read was declined.
 
-Claude Code can't answer Google's question yet, so there Google keeps holding back the subject and text of mail from
-outside your organisation. Marv's own chats read it.
+An app Marv isn't signed in to is left to Claude Code: type `/mcp` in a Claude Code chat, pick it, then
+**Authenticate**. Google's question can't be answered there.
 
 ## When something goes wrong
 
@@ -102,5 +105,6 @@ outside your organisation. Marv's own chats read it.
 | `Error 400: redirect_uri_mismatch` | The client is a Web application: add both redirect URIs (step 4), or create a Desktop app client. |
 | `admin_policy_enforced` or "blocked by your administrator" | Your Workspace admin restricts third-party apps: ask them to allow your client ID, or to set it up as Internal. |
 | Senders and dates only: "withheld under its data-protection policy" | Update to Marv OS 1.0.3 or later and ask in a Marv chat; allow when Google asks. |
+| Claude Code: "Action canceled. The user declined the confirmation request." | Sign in to the app in Marv (Apps › Gmail) and update Marv OS, then open a new Claude Code chat: the question then shows in its terminal. |
 | Claude Code says `client_secret is missing` | Update to Marv OS 1.0.2 or later, then open a new Claude Code chat. |
 | Gmail worked, then asks to sign in again after a week | Google expires logins for External apps in **Testing** after 7 days. Sign in again, or move the app to **In production** (Audience › Publish app). An unverified app in production still shows the warning screen but keeps the login. |

@@ -1925,7 +1925,8 @@ fn start_chat_terminal(
             path: command.path,
             withheld: command.withheld,
             cwd: spec.root.clone(),
-            keep: command.mesh.map(|m| Box::new(m) as Box<dyn std::any::Any + Send>),
+            keep: (command.mesh.is_some() || command.apps.is_some())
+                .then(|| Box::new((command.mesh, command.apps)) as Box<dyn std::any::Any + Send>),
             env: command.env,
         };
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

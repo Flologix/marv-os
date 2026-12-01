@@ -1034,6 +1034,7 @@ pub fn command(
                 })
                 .collect(),
             mesh: None,
+            apps: None,
             env,
         });
     }
@@ -1101,6 +1102,7 @@ pub fn command(
             path: None,
             withheld: std::env::vars().map(|(k, _)| k).filter(|k| crate::claude_code::withheld(k)).collect(),
             mesh: server,
+            apps: None,
             env,
         },
         crate::claude_code::Launch::Sandboxed { mut plan, claude, env: inside } => {
@@ -1118,6 +1120,7 @@ pub fn command(
                 path: Some(plan.path.clone()),
                 withheld: Vec::new(),
                 mesh: server,
+                apps: None,
                 env: Vec::new(),
             }
         }

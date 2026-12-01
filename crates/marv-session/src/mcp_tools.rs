@@ -91,7 +91,7 @@ impl Tool for McpToolAdapter {
         self.tool.auto_safe() // never: yolo doesn't skip an MCP call
     }
     async fn run(&self, input: &Self::Input, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let ask = AskThePerson { ctx, label: self.tool.label(input) };
+        let ask = AskThePerson { approver: ctx.approver.clone(), label: self.tool.label(input) };
         let result = self.tool.run_asking(input.clone(), ctx.cancel.clone(), &ask).await.map_err(ToolError::new)?;
         // Cut here, not in marv-mcp: a cut result is saved whole for read_file and grep (#61).
         let mut out = ToolOutput::ok(cut_for_call(&result.output, ctx, Provenance::Mcp), result.summary.unwrap_or_default());
@@ -104,18 +104,20 @@ impl Tool for McpToolAdapter {
 /// A server's question during a call (Google's "allow this agent to read an email from outside your organization?",
 /// marv-mcp's `input`), asked through the approval prompt: yes is "Allow once", "don't ask again" is the server's
 /// "Always allow this tool" (it remembers that too), no is "Don't allow". A question without an allow choice isn't
-/// shown (declined). The question is the server's text, shown as the preview's text, never as Marv's words.
-struct AskThePerson<'a> {
-    ctx: &'a ToolContext,
-    label: String,
+/// shown (declined). The question is the server's text, shown as the preview's text, never as Marv's words. Also a
+/// Claude Code chat's, for Google's apps Marv serves it (`marv_web::harness_apps`) where Claude Code can't ask.
+pub struct AskThePerson {
+    pub approver: Option<Arc<dyn marv_tools::Approver>>,
+    /// The call's label ("Gmail: get_message").
+    pub label: String,
 }
 
 #[async_trait]
-impl Confirmer for AskThePerson<'_> {
+impl Confirmer for AskThePerson {
     async fn confirm(&self, tool: &McpTool, confirmation: &Confirmation) -> Option<String> {
         let meanings = confirmation.meanings();
         let once = meanings.once.clone()?;
-        let Some(approver) = &self.ctx.approver else { return meanings.no };
+        let Some(approver) = &self.approver else { return meanings.no };
         let (key, about) = tool.scope();
         let title = confirmation.title.clone().unwrap_or_else(|| "Allow this?".into());
         let request = ApprovalRequest {

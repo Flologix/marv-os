@@ -658,6 +658,8 @@ pub struct TerminalCommand {
     pub path: Option<String>,
     pub withheld: Vec<String>,
     pub mesh: Option<crate::harness_mesh::MeshMcp>,
+    /// Google's apps, served by Marv ([`crate::harness_apps`]): kept while the terminal runs.
+    pub apps: Option<crate::harness_apps::AppsMcp>,
     /// Variables set for it outside the sandbox (inside, the sandbox's `--setenv` carries them).
     pub env: Vec<(String, String)>,
 }
@@ -921,12 +923,15 @@ pub fn terminal_command_with(
     }
     // The person's apps beside the mesh, in a file of the chat's own next to its events file.
     share_client_secrets(&bin, spec);
-    let apps = person_servers(spec);
+    let mut apps = person_servers(spec);
+    let sandboxed = matches!(launch, Launch::Sandboxed { .. });
+    let approver = spec.resident.as_ref().map(|r| r.approver.clone() as Arc<dyn Approver>);
+    let served = serve_apps(spec, approver, true);
+    let app_binds = served.as_ref().map(|s| marv_served_entries(s, sandboxed, &mut apps)).unwrap_or_default();
     let config_file = (!apps.is_empty()).then(|| events.with_extension("mcp.json"));
     if let Some(file) = &config_file {
         write_private(file, &mcp_config(mesh_paths.as_ref(), apps))?;
     }
-    let sandboxed = matches!(launch, Launch::Sandboxed { .. });
     let shown = config_file
         .as_ref()
         .map(|f| if sandboxed { crate::harness_sandbox::guest(GUEST_MCP_CONFIG, f) } else { f.clone() }.display().to_string());
@@ -941,11 +946,13 @@ pub fn terminal_command_with(
                 path: None,
                 withheld: std::env::vars().map(|(k, _)| k).filter(|k| withheld(k)).collect(),
                 mesh: server,
+                apps: served,
                 env: Vec::new(),
             }
         }
         Launch::Sandboxed { mut plan, claude, env } => {
             plan.binds.push(marv_sandbox::Bind { source: events.to_path_buf(), dest: GUEST_EVENTS.into(), writable: true });
+            add_binds(&mut plan, app_binds);
             if let Some(file) = config_file {
                 plan.binds.push(marv_sandbox::Bind { source: file, dest: GUEST_MCP_CONFIG.into(), writable: false });
             }
@@ -958,10 +965,74 @@ pub fn terminal_command_with(
                 path: Some(plan.path.clone()),
                 withheld: Vec::new(),
                 mesh: server,
+                apps: served,
                 env: Vec::new(),
             }
         }
     })
+}
+
+/// Google's apps Marv serves the chat ([`crate::harness_apps`]), on sockets in Marv's runtime folder: None when there
+/// are none, Marv has no runtime folder, or its helper can't be found (Claude Code reaches them on its own then).
+/// `in_terminal`: Claude Code shows Google's questions in its terminal; else they're Marv's cards.
+fn serve_apps(spec: &ChatSpec, approver: Option<Arc<dyn Approver>>, in_terminal: bool) -> Option<crate::harness_apps::AppsMcp> {
+    marv_session::helper_modes::helper_exe()?;
+    let servers = crate::harness_apps::marv_served(spec);
+    if servers.is_empty() {
+        return None;
+    }
+    let env: marv_mcp::Env = marv_core::process::vars().into_iter().collect();
+    let dir = marv_sandbox::runtime::runtime_dir(&env)?.join("harness-apps");
+    crate::harness_apps::serve(spec, servers, &dir, approver, in_terminal)
+}
+
+/// Each app in `served` as Claude Code's entry in `apps` (in place of its own address): `<marv> __mesh-mcp <socket>`,
+/// at the paths Claude Code sees. Inside the sandbox each socket, and the helper, are bound at their own paths under
+/// `/run/marv-harness`: the binds, for the plan.
+fn marv_served_entries(
+    served: &crate::harness_apps::AppsMcp,
+    sandboxed: bool,
+    apps: &mut serde_json::Map<String, Value>,
+) -> Vec<marv_sandbox::Bind> {
+    let Some(helper) = marv_session::helper_modes::helper_exe() else { return Vec::new() };
+    let mut binds = Vec::new();
+    let shown_helper = if sandboxed {
+        binds.push(marv_sandbox::Bind {
+            source: helper.clone(),
+            dest: crate::harness_sandbox::GUEST_HELPER.into(),
+            writable: false,
+        });
+        crate::harness_sandbox::guest(crate::harness_sandbox::GUEST_HELPER, &helper)
+    } else {
+        helper
+    };
+    for (i, (name, socket)) in served.servers.iter().enumerate() {
+        let shown = if sandboxed {
+            let dest = format!("/run/marv-harness/apps-{i}.sock");
+            binds.push(marv_sandbox::Bind { source: socket.clone(), dest: dest.clone().into(), writable: false });
+            crate::harness_sandbox::guest(&dest, socket)
+        } else {
+            socket.clone()
+        };
+        apps.insert(
+            name.clone(),
+            json!({
+                "type": "stdio",
+                "command": shown_helper.display().to_string(),
+                "args": [marv_session::helper_modes::MESH_MCP_SUBCOMMAND, shown.display().to_string()],
+            }),
+        );
+    }
+    binds
+}
+
+/// `binds` added to `plan`, once each (the mesh may have bound the helper already).
+fn add_binds(plan: &mut marv_sandbox::Plan, binds: Vec<marv_sandbox::Bind>) {
+    for bind in binds {
+        if !plan.binds.iter().any(|b| b.dest == bind.dest) {
+            plan.binds.push(bind);
+        }
+    }
 }
 
 /// The request id of the `initialize` Marv OS sends each new `claude`, for its models.
@@ -1099,7 +1170,16 @@ pub async fn run_chat_with(
     // The person's apps beside the mesh, as its terminal has them (a timer's wake ran with the mesh only): in a file of
     // this run's own, removed when it ends.
     share_client_secrets(&bin, &spec);
-    let apps = person_servers(&spec);
+    let mut apps = person_servers(&spec);
+    // No one sees a headless run's terminal: Google's questions are Marv's cards.
+    let as_approver: Arc<dyn Approver> = approver.clone();
+    let _served = serve_apps(&spec, Some(as_approver), false);
+    if let Some(served) = &_served {
+        let binds = marv_served_entries(served, matches!(launch, Launch::Sandboxed { .. }), &mut apps);
+        if let Launch::Sandboxed { plan, .. } = &mut launch {
+            add_binds(plan, binds);
+        }
+    }
     let config_file = (!apps.is_empty())
         .then(|| spec.config_dir.join("terminals").join(format!("headless-{}.mcp.json", uuid::Uuid::new_v4().simple())))
         .filter(|f| {

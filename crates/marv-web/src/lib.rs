@@ -6,6 +6,7 @@ pub mod acp;
 pub mod approver;
 pub mod claude_code;
 pub mod events;
+pub mod harness_apps;
 pub mod harness_budget;
 pub mod harness_mesh;
 pub mod harness_sandbox;
